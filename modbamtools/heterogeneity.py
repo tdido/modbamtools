@@ -2,6 +2,7 @@ from modbamtools.utils import *
 from operator import itemgetter
 from itertools import groupby
 from scipy.signal import savgol_filter
+import pysam
 
 
 def binerize_mod_het_call(call, min_prob=0.5, max_prob=0.5):
@@ -14,8 +15,72 @@ def binerize_mod_het_call(call, min_prob=0.5, max_prob=0.5):
         return 0
 
 
-def get_read_heterogeneity(read, min_calls, start=None, end=None):
+def get_read_heterogeneity_pysam(read, min_calls, start=None, end=None):
+    """Calculate heterogeneity for a pysam read object.
 
+    Heterogeneity is measured as the number of transitions between
+    methylated and unmethylated states along the read.
+
+    Args:
+        read: pysam AlignedSegment object
+        min_calls: Minimum number of modification calls required
+        start: Optional start position for filtering
+        end: Optional end position for filtering
+
+    Returns:
+        int: Heterogeneity score (number of transitions), or -1 if insufficient calls
+    """
+    mod_calls = []
+
+    if not read.modified_bases:
+        return -1
+
+    # Build qpos -> rpos mapping
+    qpos_to_rpos = dict(read.get_aligned_pairs())
+
+    # Collect all modification calls
+    # Need to process in genomic position order
+    mod_list = []  # [(rpos, score), ...]
+
+    for (cbase, mod_strand, mbase), positions in read.modified_bases.items():
+        for qpos, score in positions:
+            rpos = qpos_to_rpos.get(qpos)
+            if rpos is None:
+                continue
+
+            # Apply region filtering if specified
+            if start is not None and end is not None:
+                if not (start <= rpos <= end):
+                    continue
+
+            mod_list.append((rpos, score))
+
+    # Sort by reference position to maintain genomic order
+    mod_list.sort()
+
+    # Binarize calls in positional order
+    for rpos, score in mod_list:
+        call = binerize_mod_het_call(score)
+        mod_calls.append(call)
+
+    if len(mod_calls) < min_calls:
+        het = -1
+    else:
+        zero_crossings = np.where(np.diff(np.sign(mod_calls)))[0]
+        ranges = []
+        for k, g in groupby(enumerate(zero_crossings), lambda x: x[0] - x[1]):
+            group = list(map(itemgetter(1), g))
+            if len(group) > 1:
+                ranges.append(range(group[0], group[-1]))
+            else:
+                ranges.append(group[0])
+        het = len(ranges)
+
+    return het
+
+
+def get_read_heterogeneity(read, min_calls, start=None, end=None):
+    """Legacy function - kept for compatibility during migration."""
     mod_calls = []
     for pos_mod in read.mod_sites:
         qname, rpos, qpos, strand, mod_strand, cbase, mbase, score = pos_mod
@@ -46,19 +111,43 @@ def get_read_heterogeneity(read, min_calls, start=None, end=None):
 def get_region_heterogeneity(
     bam, chrom, start, end, min_calls, min_cov, tag_name=None, tag_value=None
 ):
+    """Calculate heterogeneity statistics for a genomic region using pysam.
 
+    Args:
+        bam: Path to BAM file
+        chrom: Chromosome name
+        start: Start position
+        end: End position
+        min_calls: Minimum modification calls per read
+        min_cov: Minimum coverage percentage (0-100)
+        tag_name: Optional tag for filtering (e.g., "HP")
+        tag_value: Required value for tag_name
+
+    Returns:
+        tuple: (mean_het, std_het, coverage) or (-1, -1, -1) if no qualifying reads
+    """
     read_stats = []
-    with ModBam(bam) as b:
-        for read in b.reads(chrom, start, end, tag_name=tag_name, tag_value=tag_value):
-            read_start = max([read.reference_start, start])
-            read_end = min([read.reference_end, end])
+    with pysam.AlignmentFile(bam, 'rb') as bam_file:
+        for read in bam_file.fetch(chrom, start, end):
+            # Tag filtering
+            if tag_name is not None:
+                try:
+                    if read.get_tag(tag_name) != tag_value:
+                        continue
+                except KeyError:
+                    continue
+
+            read_start = max(read.reference_start, start)
+            read_end = min(read.reference_end, end)
             percent_cov = (read_end - read_start) * 100 / (end - start)
             if percent_cov <= min_cov:
                 continue
-            het = get_read_heterogeneity(read, min_calls, start, end)
+
+            het = get_read_heterogeneity_pysam(read, min_calls, start, end)
             if het == -1:
                 continue
             read_stats.append(het)
+
     if len(read_stats) != 0:
         read_stats = np.array(read_stats)
         mean = np.mean(read_stats)

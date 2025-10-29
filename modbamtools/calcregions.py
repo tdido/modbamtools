@@ -1,8 +1,48 @@
 from modbamtools.utils import *
+import pysam
+
+
+def get_read_stats_horizontal_pysam(read, start, end, min_calls):
+    """Calculate methylation percentage for a pysam read object.
+
+    Args:
+        read: pysam AlignedSegment object
+        start: Start position for filtering
+        end: End position for filtering
+        min_calls: Minimum number of modification calls required
+
+    Returns:
+        float: Methylation percentage (0-100), or -1 if insufficient calls
+    """
+    mod_calls = []
+
+    if not read.modified_bases:
+        return -1
+
+    # Build qpos -> rpos mapping
+    qpos_to_rpos = dict(read.get_aligned_pairs())
+
+    # Process all modification types
+    for (cbase, mod_strand, mbase), positions in read.modified_bases.items():
+        for qpos, score in positions:
+            rpos = qpos_to_rpos.get(qpos)
+            if rpos is None:
+                continue
+
+            if (rpos >= start) and (rpos <= end):
+                call = binerize_mod_call(score)
+                mod_calls.append(call)
+
+    if len(mod_calls) < min_calls:
+        percent_meth = -1
+    else:
+        percent_meth = mod_calls.count(1) * 100 / len(mod_calls)
+
+    return percent_meth
 
 
 def get_read_stats_horizontal(read, start, end, min_calls):
-
+    """Legacy function - kept for compatibility during migration."""
     mod_calls = []
     for pos_mod in read.mod_sites:
         qname, rpos, qpos, strand, mod_strand, cbase, mbase, score = pos_mod
@@ -20,19 +60,43 @@ def get_read_stats_horizontal(read, start, end, min_calls):
 def get_region_stats_horizontal(
     bam, chrom, start, end, min_calls, min_cov, tag_name=None, tag_value=None
 ):
+    """Calculate methylation statistics for a genomic region using pysam.
 
+    Args:
+        bam: Path to BAM file
+        chrom: Chromosome name
+        start: Start position
+        end: End position
+        min_calls: Minimum modification calls per read
+        min_cov: Minimum coverage percentage (0-100)
+        tag_name: Optional tag for filtering (e.g., "HP")
+        tag_value: Required value for tag_name
+
+    Returns:
+        tuple: (mean_meth, std_meth, coverage) or (-1, -1, -1) if no qualifying reads
+    """
     read_stats = []
-    with ModBam(bam) as b:
-        for read in b.reads(chrom, start, end, tag_name=tag_name, tag_value=tag_value):
-            read_start = max([read.reference_start, start])
-            read_end = min([read.reference_end, end])
+    with pysam.AlignmentFile(bam, 'rb') as bam_file:
+        for read in bam_file.fetch(chrom, start, end):
+            # Tag filtering
+            if tag_name is not None:
+                try:
+                    if read.get_tag(tag_name) != tag_value:
+                        continue
+                except KeyError:
+                    continue
+
+            read_start = max(read.reference_start, start)
+            read_end = min(read.reference_end, end)
             percent_cov = (read_end - read_start) * 100 / (end - start)
             if percent_cov <= min_cov:
                 continue
-            percent_meth = get_read_stats_horizontal(read, start, end, min_calls)
+
+            percent_meth = get_read_stats_horizontal_pysam(read, start, end, min_calls)
             if percent_meth == -1:
                 continue
             read_stats.append(percent_meth)
+
     if len(read_stats) != 0:
         read_stats = np.array(read_stats)
         mean = np.mean(read_stats)
