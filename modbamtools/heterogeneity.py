@@ -15,7 +15,7 @@ def binerize_mod_het_call(call, min_prob=0.5, max_prob=0.5):
         return 0
 
 
-def get_read_heterogeneity_pysam(read, min_calls, start=None, end=None):
+def get_read_heterogeneity(read, min_calls, start=None, end=None):
     """Calculate heterogeneity for a pysam read object.
 
     Heterogeneity is measured as the number of transitions between
@@ -79,35 +79,6 @@ def get_read_heterogeneity_pysam(read, min_calls, start=None, end=None):
     return het
 
 
-def get_read_heterogeneity(read, min_calls, start=None, end=None):
-    """Legacy function - kept for compatibility during migration."""
-    mod_calls = []
-    for pos_mod in read.mod_sites:
-        qname, rpos, qpos, strand, mod_strand, cbase, mbase, score = pos_mod
-        if start & end:
-            if (rpos >= start) & (rpos <= end):
-                call = binerize_mod_het_call(score)
-                mod_calls.append(call)
-        else:
-            call = binerize_mod_het_call(score)
-            mod_calls.append(call)
-
-    if len(mod_calls) < min_calls:
-        het = -1
-    else:
-        zero_crossings = np.where(np.diff(np.sign(mod_calls)))[0]
-        ranges = []
-        for k, g in groupby(enumerate(zero_crossings), lambda x: x[0] - x[1]):
-            group = list(map(itemgetter(1), g))
-            if len(group) > 1:
-                ranges.append(range(group[0], group[-1]))
-            else:
-                ranges.append(group[0])
-        het = len(ranges)
-
-    return het
-
-
 def get_region_heterogeneity(
     bam, chrom, start, end, min_calls, min_cov, tag_name=None, tag_value=None
 ):
@@ -143,7 +114,7 @@ def get_region_heterogeneity(
             if percent_cov <= min_cov:
                 continue
 
-            het = get_read_heterogeneity_pysam(read, min_calls, start, end)
+            het = get_read_heterogeneity(read, min_calls, start, end)
             if het == -1:
                 continue
             read_stats.append(het)

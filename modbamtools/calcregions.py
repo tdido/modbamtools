@@ -2,7 +2,7 @@ from modbamtools.utils import *
 import pysam
 
 
-def get_read_stats_horizontal_pysam(read, start, end, min_calls):
+def get_read_stats_horizontal(read, start, end, min_calls):
     """Calculate methylation percentage for a pysam read object.
 
     Args:
@@ -33,22 +33,6 @@ def get_read_stats_horizontal_pysam(read, start, end, min_calls):
                 call = binerize_mod_call(score)
                 mod_calls.append(call)
 
-    if len(mod_calls) < min_calls:
-        percent_meth = -1
-    else:
-        percent_meth = mod_calls.count(1) * 100 / len(mod_calls)
-
-    return percent_meth
-
-
-def get_read_stats_horizontal(read, start, end, min_calls):
-    """Legacy function - kept for compatibility during migration."""
-    mod_calls = []
-    for pos_mod in read.mod_sites:
-        qname, rpos, qpos, strand, mod_strand, cbase, mbase, score = pos_mod
-        if (rpos >= start) & (rpos <= end):
-            call = binerize_mod_call(score)
-            mod_calls.append(call)
     if len(mod_calls) < min_calls:
         percent_meth = -1
     else:
@@ -92,7 +76,7 @@ def get_region_stats_horizontal(
             if percent_cov <= min_cov:
                 continue
 
-            percent_meth = get_read_stats_horizontal_pysam(read, start, end, min_calls)
+            percent_meth = get_read_stats_horizontal(read, start, end, min_calls)
             if percent_meth == -1:
                 continue
             read_stats.append(percent_meth)

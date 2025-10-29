@@ -150,72 +150,24 @@ def SetColor(x):
 def process_bam(
     bam, chrom, start, end, tag_name=None, tag_value=None, min_prob=0.5, max_prob=0.5
 ):
-    """Process BAM file for modified base calls - now using pysam.
+    """Process BAM file for modified base calls using pysam.
 
-    This function now uses pysam instead of modbampy for better compatibility
-    and to avoid deprecated dependencies.
-
-    Args:
-        bam: Path to BAM file
-        chrom: Chromosome name
-        start: Start position
-        end: End position
-        tag_name: Optional tag for filtering (e.g., "HP" for haplotype)
-        tag_value: Required value for tag_name
-        min_prob: Minimum probability for canonical call
-        max_prob: Minimum probability for modified call
-
-    Returns:
-        dict: {read_name: [read_length, (start, end), OrderedDict({pos: call})]}
-    """
-    return process_bam_pysam(bam, chrom, start, end, tag_name, tag_value, min_prob, max_prob)
-
-
-def process_bam_strands(
-    bam, chrom, start, end, tag_name=None, tag_value=None, min_prob=0.5, max_prob=0.5
-):
-    """Process BAM file and separate by read strand - now using pysam.
-
-    This function now uses pysam instead of modbampy for better compatibility
-    and to avoid deprecated dependencies.
-
-    Args:
-        bam: Path to BAM file
-        chrom: Chromosome name
-        start: Start position
-        end: End position
-        tag_name: Optional tag for filtering
-        tag_value: Required value for tag_name
-        min_prob: Minimum probability for canonical call
-        max_prob: Minimum probability for modified call
-
-    Returns:
-        tuple: (dict_per_read_mod_neg, dict_per_read_mod_pos)
-    """
-    return process_bam_strands_pysam(bam, chrom, start, end, tag_name, tag_value, min_prob, max_prob)
-
-
-def process_bam_pysam(
-    bam, chrom, start, end, tag_name=None, tag_value=None, min_prob=0.5, max_prob=0.5
-):
-    """Process BAM file using pysam for modified base calls.
-
-    Drop-in replacement for process_bam() that uses pysam instead of modbampy.
-    This function extracts modification calls and binarizes them based on probability thresholds.
+    Extracts modification calls from a BAM file and binarizes them based on
+    probability thresholds. Uses pysam's native modified base support.
 
     Args:
         bam: Path to BAM file
         chrom: Chromosome name
         start: Start position (0-based)
         end: End position (0-based)
-        tag_name: Optional tag name for filtering (e.g., "HP" for haplotype)
+        tag_name: Optional tag for filtering (e.g., "HP" for haplotype)
         tag_value: Required value for tag_name
-        min_prob: Minimum probability threshold for canonical call (default 0.5)
-        max_prob: Minimum probability threshold for modified call (default 0.5)
+        min_prob: Minimum probability for canonical call (default 0.5)
+        max_prob: Minimum probability for modified call (default 0.5)
 
     Returns:
         dict: {read_name: [read_length, (start, end), OrderedDict({pos: call})]}
-              where call is 0 (canonical), 1 (modified), or -1 (ambiguous, not stored)
+              where call is 0 (canonical) or 1 (modified)
     """
     dict_per_read_mod = {}
 
@@ -238,7 +190,6 @@ def process_bam_pysam(
 
             # Build query position -> reference position mapping
             # This handles soft clips, insertions, deletions correctly
-            # Returns dict: {qpos: rpos, ...} where rpos can be None for insertions/soft clips
             qpos_to_rpos = dict(read.get_aligned_pairs())
 
             mapped_modbase = {}
@@ -254,7 +205,6 @@ def process_bam_pysam(
                 continue
 
             # Process all modification types (e.g., 5mC='m', 5hmC='h')
-            # modified_bases structure: {(canonical_base, strand, mod_code): [(qpos, qual), ...]}
             for (cbase, mod_strand, mbase), positions in read.modified_bases.items():
                 for qpos, score in positions:
                     # Map query position to reference position
@@ -264,12 +214,11 @@ def process_bam_pysam(
                     if rpos is None:
                         continue
 
-                    # Apply strand-specific offset (matching modbampy behavior)
-                    # modbampy uses rpos-1 for reverse strand reads
+                    # Apply strand-specific offset for reverse strand reads
                     if read.is_reverse:
                         rpos = rpos - 1
 
-                    # Skip invalid positions (equivalent to modbampy's rpos == -1 check)
+                    # Skip invalid positions
                     if rpos < 0:
                         continue
 
@@ -279,10 +228,9 @@ def process_bam_pysam(
                     # Only store valid calls (0 or 1, not -1 for ambiguous)
                     if call != -1:
                         # If multiple modifications at same position, last one wins
-                        # (This matches modbampy behavior where dict assignment overwrites)
                         mapped_modbase[rpos] = call
 
-            # Store result in same format as modbampy version
+            # Store result
             dict_per_read_mod[read.query_name] = [
                 read_len,
                 (read_start, read_end),
@@ -292,27 +240,27 @@ def process_bam_pysam(
     return dict_per_read_mod
 
 
-def process_bam_strands_pysam(
+def process_bam_strands(
     bam, chrom, start, end, tag_name=None, tag_value=None, min_prob=0.5, max_prob=0.5
 ):
     """Process BAM file and separate by read strand using pysam.
 
-    Drop-in replacement for process_bam_strands() using pysam.
-    Separates reads into forward (+) and reverse (-) strand groups.
+    Separates reads into forward (+) and reverse (-) strand groups based on
+    the read's alignment orientation.
 
     Args:
         bam: Path to BAM file
         chrom: Chromosome name
         start: Start position
         end: End position
-        tag_name: Optional tag name for filtering
+        tag_name: Optional tag for filtering
         tag_value: Required value for tag_name
         min_prob: Minimum probability for canonical call
         max_prob: Minimum probability for modified call
 
     Returns:
         tuple: (dict_per_read_mod_neg, dict_per_read_mod_pos)
-               Two dicts with same structure as process_bam_pysam()
+               Two dicts with same structure as process_bam()
     """
     dict_per_read_mod_pos = {}
     dict_per_read_mod_neg = {}
@@ -350,19 +298,18 @@ def process_bam_strands_pysam(
                     for qpos, score in positions:
                         rpos = qpos_to_rpos.get(qpos)
 
-                        # NOTE: modbampy returns rpos=-1 for unaligned positions (soft clips)
-                        # pysam returns None. Convert None to -1 to match modbampy behavior
                         if rpos is None:
-                            rpos = -1
+                            continue
 
                         # Apply strand-specific offset
                         if read.is_reverse:
                             rpos = rpos - 1
 
-                        # NOTE: Original modbampy process_bam_strands() doesn't filter rpos < 0
-                        # This is a bug that allows negative positions (e.g., -2) to be stored
-                        # Matching original behavior for exact equivalence during migration
-                        # TODO: Fix this bug after migration is complete
+                        # BUG FIX (v0.5.0): Now filtering negative positions
+                        # Previous versions allowed negative positions through, creating
+                        # invalid genomic coordinates (e.g., -2)
+                        if rpos < 0:
+                            continue
 
                         call = binerize_mod_call(score, min_prob, max_prob)
 
